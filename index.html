@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Xadrez Local · Local Chess</title>
+<style>
+  :root{
+    --bg:#1c2230; --panel:#242c3d; --light:#efe7d2; --dark:#7a8ba0;
+    --accent:#e0b34e; --text:#eef1f6; --muted:#9aa6b8; --sel:#6db56d; --mv:#5a8bd6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);
+    display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:16px}
+  header{display:flex;align-items:center;gap:16px;margin-bottom:14px;flex-wrap:wrap;justify-content:center}
+  h1{font-size:1.5rem;color:var(--accent);font-weight:700}
+  .lang-toggle{background:var(--panel);border:1px solid #3a465c;border-radius:20px;overflow:hidden;display:flex}
+  .lang-toggle button{background:none;border:none;color:var(--muted);padding:6px 14px;cursor:pointer;font-weight:600;font-size:.85rem}
+  .lang-toggle button.active{background:var(--accent);color:#1c2230}
+  #status{font-size:1.05rem;font-weight:600;min-height:1.4em;text-align:center;margin-bottom:10px}
+  #status.check{color:var(--accent)}
+  .layout{display:flex;gap:20px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  #board{display:grid;grid-template-columns:repeat(8,58px);grid-template-rows:repeat(8,58px);
+    border:4px solid #10141d;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+  .sq{width:58px;height:58px;display:flex;align-items:center;justify-content:center;
+    font-size:40px;line-height:1;cursor:pointer;position:relative;user-select:none}
+  .sq.light{background:var(--light)}
+  .sq.dark{background:var(--dark)}
+  .sq.sel{outline:4px solid var(--sel);outline-offset:-4px}
+  .sq.move::after{content:'';position:absolute;width:20px;height:20px;border-radius:50%;
+    background:rgba(90,139,214,.7)}
+  .sq.capture::after{content:'';position:absolute;inset:4px;border:4px solid rgba(90,139,214,.8);border-radius:50%}
+  .sq.wp{color:#fdfdfd;text-shadow:0 0 2px #333,0 1px 2px #000}
+  .sq.bp{color:#20242e;text-shadow:0 0 2px #ccc}
+  .panel{background:var(--panel);border-radius:10px;padding:16px;min-width:200px}
+  .panel h2{font-size:.8rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px}
+  #turn-badge{display:flex;align-items:center;gap:8px;font-size:1.05rem;font-weight:600;margin-bottom:14px}
+  .dot{width:16px;height:16px;border-radius:50%;border:2px solid #10141d}
+  .dot.w{background:#fdfdfd}.dot.b{background:#20242e}
+  .captured{display:flex;flex-wrap:wrap;gap:2px;font-size:22px;min-height:28px;margin-bottom:12px}
+  button.action{width:100%;background:var(--accent);color:#1c2230;border:none;border-radius:6px;
+    padding:10px;font-weight:700;cursor:pointer;font-size:.95rem;margin-top:6px}
+  button.action.sec{background:#3a465c;color:var(--text)}
+  .hint{font-size:.78rem;color:var(--muted);margin-top:14px;line-height:1.4}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">♞ Xadrez Local</h1>
+  <div class="lang-toggle">
+    <button id="btn-pt" class="active" onclick="setLang('pt')">PT</button>
+    <button id="btn-en" onclick="setLang('en')">EN</button>
+  </div>
+</header>
+<div id="status"></div>
+<div class="layout">
+  <div id="board"></div>
+  <div class="panel">
+    <h2 id="lbl-turn">Vez de jogar</h2>
+    <div id="turn-badge"><span class="dot w" id="turn-dot"></span><span id="turn-text"></span></div>
+    <h2 id="lbl-cap-w">Capturadas pelas brancas</h2>
+    <div class="captured" id="cap-white"></div>
+    <h2 id="lbl-cap-b">Capturadas pelas pretas</h2>
+    <div class="captured" id="cap-black"></div>
+    <button class="action" id="btn-reset" onclick="resetGame()">Novo jogo</button>
+    <p class="hint" id="hint"></p>
+  </div>
+</div>
+<script>
+/* ================= i18n ================= */
+var I18N = {
+  pt:{title:"♞ Xadrez Local", turn:"Vez de jogar", capW:"Capturadas pelas brancas",
+      capB:"Capturadas pelas pretas", reset:"Novo jogo", white:"Brancas", black:"Pretas",
+      turnOf:function(c){return (c==='w'?"Brancas":"Pretas")+" jogam";},
+      check:function(c){return "Xeque! "+(c==='w'?"Brancas":"Pretas")+" em perigo";},
+      mate:function(c){return "Xeque-mate! "+(c==='w'?"Pretas":"Brancas")+" vencem";},
+      stale:"Empate por afogamento (stalemate)",
+      hint:"Clique numa peça e depois no destino. Humano vs. humano, local."},
+  en:{title:"♞ Local Chess", turn:"Turn to move", capW:"Captured by White",
+      capB:"Captured by Black", reset:"New game", white:"White", black:"Black",
+      turnOf:function(c){return (c==='w'?"White":"Black")+" to move";},
+      check:function(c){return "Check! "+(c==='w'?"White":"Black")+" in danger";},
+      mate:function(c){return "Checkmate! "+(c==='w'?"Black":"White")+" wins";},
+      stale:"Draw by stalemate",
+      hint:"Click a piece then its destination. Human vs. human, local."}
+};
+var lang = 'pt';
+
+/* ================= State ================= */
+var GLYPH = {wK:'♔',wQ:'♕',wR:'♖',wB:'♗',wN:'♘',wP:'♙',
+             bK:'♚',bQ:'♛',bR:'♜',bB:'♝',bN:'♞',bP:'♟'};
+var board, turn, selected, gameOver, capturedByWhite, capturedByBlack;
+
+function initialBoard(){
+  var b = [];
+  for(var r=0;r<8;r++) b.push([null,null,null,null,null,null,null,null]);
+  var back=['R','N','B','Q','K','B','N','R'];
+  for(var c=0;c<8;c++){
+    b[0][c]='b'+back[c]; b[1][c]='bP';
+    b[6][c]='wP';        b[7][c]='w'+back[c];
+  }
+  return b;
+}
+function resetGame(){
+  board=initialBoard(); turn='w'; selected=null; gameOver=false;
+  capturedByWhite=[]; capturedByBlack=[];
+  render();
+}
+
+/* ================= Rules ================= */
+function inside(r,c){return r>=0&&r<8&&c>=0&&c<8;}
+function colorOf(p){return p?p[0]:null;}
+function typeOf(p){return p?p[1]:null;}
+
+// Pseudo-legal moves (ignores own-king-in-check), returns array of [r,c]
+function pseudoMoves(b,r,c){
+  var p=b[r][c]; if(!p) return [];
+  var col=p[0], t=p[1], out=[];
+  function empty(rr,cc){return inside(rr,cc)&&!b[rr][cc];}
+  function enemy(rr,cc){return inside(rr,cc)&&b[rr][cc]&&b[rr][cc][0]!==col;}
+  function ray(dirs){
+    for(var i=0;i<dirs.length;i++){
+      var rr=r+dirs[i][0], cc=c+dirs[i][1];
+      while(inside(rr,cc)){
+        if(!b[rr][cc]){out.push([rr,cc]);}
+        else{ if(b[rr][cc][0]!==col) out.push([rr,cc]); break; }
+        rr+=dirs[i][0]; cc+=dirs[i][1];
+      }
+    }
+  }
+  if(t==='P'){
+    var dir=(col==='w')?-1:1, start=(col==='w')?6:1;
+    if(empty(r+dir,c)){
+      out.push([r+dir,c]);
+      if(r===start && empty(r+2*dir,c)) out.push([r+2*dir,c]);
+    }
+    if(enemy(r+dir,c-1)) out.push([r+dir,c-1]);
+    if(enemy(r+dir,c+1)) out.push([r+dir,c+1]);
+  } else if(t==='N'){
+    var kn=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+    for(var i=0;i<kn.length;i++){var rr=r+kn[i][0],cc=c+kn[i][1];
+      if(inside(rr,cc)&&(!b[rr][cc]||b[rr][cc][0]!==col)) out.push([rr,cc]);}
+  } else if(t==='B'){ ray([[-1,-1],[-1,1],[1,-1],[1,1]]);
+  } else if(t==='R'){ ray([[-1,0],[1,0],[0,-1],[0,1]]);
+  } else if(t==='Q'){ ray([[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]);
+  } else if(t==='K'){
+    var ks=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+    for(var i=0;i<ks.length;i++){var rr=r+ks[i][0],cc=c+ks[i][1];
+      if(inside(rr,cc)&&(!b[rr][cc]||b[rr][cc][0]!==col)) out.push([rr,cc]);}
+  }
+  return out;
+}
+
+function findKing(b,col){
+  for(var r=0;r<8;r++)for(var c=0;c<8;c++) if(b[r][c]===col+'K') return [r,c];
+  return null;
+}
+function isAttacked(b,r,c,byCol){
+  for(var rr=0;rr<8;rr++)for(var cc=0;cc<8;cc++){
+    if(b[rr][cc]&&b[rr][cc][0]===byCol){
+      var mv=pseudoMoves(b,rr,cc);
+      for(var i=0;i<mv.length;i++) if(mv[i][0]===r&&mv[i][1]===c) return true;
+    }
+  }
+  return false;
+}
+function inCheck(b,col){
+  var k=findKing(b,col); if(!k) return false;
+  return isAttacked(b,k[0],k[1],col==='w'?'b':'w');
+}
+function cloneApply(b,fr,fc,tr,tc){
+  var nb=b.map(function(row){return row.slice();});
+  nb[tr][tc]=nb[fr][fc]; nb[fr][fc]=null;
+  // auto-promote pawn to queen
+  if(nb[tr][tc] && nb[tr][tc][1]==='P' && (tr===0||tr===7)) nb[tr][tc]=nb[tr][tc][0]+'Q';
+  return nb;
+}
+// Legal moves: pseudo filtered so own king not left in check
+function legalMoves(b,r,c){
+  var p=b[r][c]; if(!p) return [];
+  var col=p[0], pm=pseudoMoves(b,r,c), out=[];
+  for(var i=0;i<pm.length;i++){
+    var nb=cloneApply(b,r,c,pm[i][0],pm[i][1]);
+    if(!inCheck(nb,col)) out.push(pm[i]);
+  }
+  return out;
+}
+function hasAnyLegal(b,col){
+  for(var r=0;r<8;r++)for(var c=0;c<8;c++)
+    if(b[r][c]&&b[r][c][0]===col&&legalMoves(b,r,c).length) return true;
+  return false;
+}
+
+// Apply a move to global state. Returns true if made.
+function makeMove(fr,fc,tr,tc){
+  if(gameOver) return false;
+  var p=board[fr][fc];
+  if(!p||p[0]!==turn) return false;
+  var legal=legalMoves(board,fr,fc), ok=false;
+  for(var i=0;i<legal.length;i++) if(legal[i][0]===tr&&legal[i][1]===tc){ok=true;break;}
+  if(!ok) return false;
+  var target=board[tr][tc];
+  if(target){ if(turn==='w') capturedByWhite.push(target); else capturedByBlack.push(target); }
+  board=cloneApply(board,fr,fc,tr,tc);
+  turn=(turn==='w')?'b':'w';
+  // end conditions
+  if(!hasAnyLegal(board,turn)){ gameOver=true; }
+  return true;
+}
+
+/* ================= UI ================= */
+function setLang(l){
+  lang=l;
+  document.getElementById('btn-pt').classList.toggle('active',l==='pt');
+  document.getElementById('btn-en').classList.toggle('active',l==='en');
+  var t=I18N[l];
+  document.getElementById('title').textContent=t.title;
+  document.getElementById('lbl-turn').textContent=t.turn;
+  document.getElementById('lbl-cap-w').textContent=t.capW;
+  document.getElementById('lbl-cap-b').textContent=t.capB;
+  document.getElementById('btn-reset').textContent=t.reset;
+  document.getElementById('hint').textContent=t.hint;
+  document.documentElement.lang=l;
+  render();
+}
+function statusText(){
+  var t=I18N[lang];
+  if(gameOver){
+    if(inCheck(board,turn)) return {msg:t.mate(turn),check:true};
+    return {msg:t.stale,check:false};
+  }
+  if(inCheck(board,turn)) return {msg:t.check(turn),check:true};
+  return {msg:t.turnOf(turn),check:false};
+}
+function render(){
+  var bd=document.getElementById('board'); bd.innerHTML='';
+  var moveSet={};
+  if(selected){
+    var lm=legalMoves(board,selected[0],selected[1]);
+    for(var i=0;i<lm.length;i++) moveSet[lm[i][0]+'-'+lm[i][1]]=true;
+  }
+  for(var r=0;r<8;r++)for(var c=0;c<8;c++){
+    var sq=document.createElement('div');
+    sq.className='sq '+(((r+c)%2===0)?'light':'dark');
+    var p=board[r][c];
+    if(p){ sq.textContent=GLYPH[p]; sq.classList.add(p[0]==='w'?'wp':'bp'); }
+    if(selected&&selected[0]===r&&selected[1]===c) sq.classList.add('sel');
+    if(moveSet[r+'-'+c]) sq.classList.add(p?'capture':'move');
+    sq.setAttribute('data-r',r); sq.setAttribute('data-c',c);
+    sq.onclick=(function(rr,cc){return function(){onSquare(rr,cc);};})(r,c);
+    bd.appendChild(sq);
+  }
+  var st=statusText();
+  var se=document.getElementById('status');
+  se.textContent=st.msg; se.className=st.check?'check':'';
+  var t=I18N[lang];
+  document.getElementById('turn-dot').className='dot '+turn;
+  document.getElementById('turn-text').textContent=(turn==='w'?t.white:t.black);
+  document.getElementById('cap-white').innerHTML=capturedByWhite.map(function(p){return GLYPH[p];}).join('');
+  document.getElementById('cap-black').innerHTML=capturedByBlack.map(function(p){return GLYPH[p];}).join('');
+}
+function onSquare(r,c){
+  if(gameOver) return;
+  var p=board[r][c];
+  if(selected){
+    if(selected[0]===r&&selected[1]===c){ selected=null; render(); return; }
+    if(makeMove(selected[0],selected[1],r,c)){ selected=null; render(); return; }
+    if(p&&p[0]===turn){ selected=[r,c]; render(); return; }
+    selected=null; render(); return;
+  }
+  if(p&&p[0]===turn){ selected=[r,c]; render(); }
+}
+
+/* ================= expose for tests ================= */
+if(typeof window!=='undefined'){
+  window.ChessApp={
+    get board(){return board;}, get turn(){return turn;}, get gameOver(){return gameOver;},
+    get lang(){return lang;},
+    initialBoard:initialBoard, resetGame:resetGame, legalMoves:legalMoves,
+    makeMove:makeMove, inCheck:inCheck, hasAnyLegal:hasAnyLegal,
+    setLang:setLang, setBoard:function(b,t){board=b;turn=t||'w';gameOver=false;selected=null;
+      capturedByWhite=[];capturedByBlack=[];render();}
+  };
+}
+resetGame();
+setLang('pt');
+</script>
+</body>
+</html>
